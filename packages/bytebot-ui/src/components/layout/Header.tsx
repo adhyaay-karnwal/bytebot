@@ -16,6 +16,7 @@ export function Header() {
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const pathname = usePathname();
+  const isHome = pathname === "/";
 
   // After mounting, we can safely show the theme-dependent content
   useEffect(() => {
@@ -32,18 +33,25 @@ export function Header() {
 
   // Get classes for navigation links based on active state
   const getLinkClasses = (path: string) => {
-    const baseClasses =
-      "flex items-center gap-1.5 transition-colors px-3 py-1.5 rounded-lg";
-    const activeClasses =
-      "bg-bytebot-bronze-light-a3 text-bytebot-bronze-light-12";
-    const inactiveClasses =
-      "text-bytebot-bronze-dark-9 hover:bg-bytebot-bronze-light-a1 hover:text-bytebot-bronze-light-12";
+    const baseClasses = isHome
+      ? "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-all"
+      : "flex items-center gap-1.5 transition-colors px-3 py-1.5 rounded-lg";
+    const activeClasses = isHome
+      ? "bg-white/30 text-white shadow-[0_0_0_1px_rgba(255,255,255,0.35)]"
+      : "bg-bytebot-bronze-light-a3 text-bytebot-bronze-light-12";
+    const inactiveClasses = isHome
+      ? "text-white/70 hover:text-white hover:bg-white/15"
+      : "text-bytebot-bronze-dark-9 hover:bg-bytebot-bronze-light-a1 hover:text-bytebot-bronze-light-12";
 
     return `${baseClasses} ${isActive(path) ? activeClasses : inactiveClasses}`;
   };
 
+  const headerClasses = isHome
+    ? "relative flex items-center justify-between rounded-full border border-white/15 bg-white/10 px-6 py-3 shadow-[0_20px_60px_rgba(10,12,30,0.45)] backdrop-blur-2xl text-white"
+    : "bg-background flex items-center justify-between border-b p-4";
+
   return (
-    <header className="bg-background flex items-center justify-between border-b p-4">
+    <header className={headerClasses}>
       <div className="flex items-center gap-6">
         {/* Logo without link */}
         <div>
@@ -63,8 +71,16 @@ export function Header() {
             <div className="h-8 w-[110px]" />
           )}
         </div>
-        <div className="border-bytebot-bronze-dark-11 h-5 border border-l-[0.5px]"></div>
-        <div className="flex items-center gap-2">
+        <div
+          className={
+            isHome
+              ? "h-5 border border-l border-white/20"
+              : "border-bytebot-bronze-dark-11 h-5 border border-l-[0.5px]"
+          }
+        ></div>
+        <div
+          className={isHome ? "flex items-center gap-2 text-white" : "flex items-center gap-2"}
+        >
           <Link href="/" className={getLinkClasses("/")}>
             <HugeiconsIcon icon={Home01Icon} className="h-4 w-4" />
             <span className="text-sm">Home</span>
@@ -88,7 +104,16 @@ export function Header() {
           </Link>
         </div>
       </div>
-      <div className="flex items-center gap-3"></div>
+      {isHome ? (
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-400/15 px-3 py-1 text-xs font-medium uppercase tracking-[0.35em] text-emerald-100">
+            <span className="flex h-1.5 w-1.5 rounded-full bg-emerald-300" />
+            Local mode
+          </span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3"></div>
+      )}
     </header>
   );
 }

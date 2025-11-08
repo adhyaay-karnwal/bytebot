@@ -1,0 +1,16 @@
+{
+  "name": "bytebot-desktop-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop orchestrator for running Bytebot locally on macOS and Windows.",
+  "main": "electron-main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "tree-kill": "^1.2.2",
+    "wait-on": "^7.0.1"
+  }
+}

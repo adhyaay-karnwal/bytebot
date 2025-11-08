@@ -9,7 +9,8 @@ import {
   Button,
   FileType,
 } from '@nut-tree-fork/nut-js';
-import { spawn } from 'child_process';
+import * as clipboardy from 'clipboardy';
+import * as os from 'os';
 import * as path from 'path';
 
 /**
@@ -127,7 +128,7 @@ export class NutService {
     keyboard.config.autoDelayMs = 100;
 
     // Create screenshot directory if it doesn't exist
-    this.screenshotDir = path.join('/tmp', 'bytebot-screenshots');
+    this.screenshotDir = path.join(os.tmpdir(), 'bytebot-screenshots');
     import('fs').then((fs) => {
       fs.promises
         .mkdir(this.screenshotDir, { recursive: true })
@@ -244,32 +245,23 @@ export class NutService {
   }
 
   async pasteText(text: string): Promise<void> {
-    this.logger.log(`Pasting text: ${text}`);
+    const safeLength = text.length;
+    this.logger.log(`Pasting text (${safeLength} characters)`);
 
     try {
-      // Copy text to clipboard using xclip via spawn
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn('xclip', ['-selection', 'clipboard'], {
-          env: { ...process.env, DISPLAY: ':0.0' },
-          stdio: ['pipe', 'ignore', 'inherit'],
-        });
+      await clipboardy.write(text);
+      await this.delay(50);
 
-        child.once('error', reject);
-        child.once('close', (code) => {
-          code === 0
-            ? resolve()
-            : reject(new Error(`xclip exited with code ${code}`));
-        });
+      const platform = os.platform();
+      const combo: Key[] =
+        platform === 'darwin'
+          ? [Key.LeftSuper, Key.V]
+          : platform === 'win32'
+            ? [Key.LeftControl, Key.V]
+            : [Key.LeftControl, Key.V];
 
-        child.stdin.write(text);
-        child.stdin.end();
-      });
-
-      // brief pause to ensure clipboard owner is set
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      await keyboard.pressKey(Key.LeftControl, Key.V);
-      await keyboard.releaseKey(Key.LeftControl, Key.V);
+      await keyboard.pressKey(...combo);
+      await keyboard.releaseKey(...combo);
     } catch (error) {
       throw new Error(`Failed to paste text: ${error.message}`);
     }
