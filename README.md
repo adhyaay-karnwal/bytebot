@@ -82,6 +82,25 @@ Bytebot isn't limited to web interfaces. It can:
 
 ### Deploy in 2 Minutes
 
+**Option 0: Desktop overlay (macOS & Windows)**
+
+Run Bytebot directly on your machine. The desktop overlay launches the agent, daemon, and UI locally so every automation uses your actual apps and files.
+
+```bash
+git clone https://github.com/bytebot-ai/bytebot.git
+cd bytebot
+
+cd packages/bytebotd && npm install
+cd ../bytebot-agent && npm install
+cd ../bytebot-ui && npm install
+cd ../desktop-app && npm install
+
+# Start the Electron shell (spawns all services under the hood)
+npm start
+```
+
+The Electron window will appear once the UI is ready on `http://localhost:9992`. Close the window to shut down all background processes.
+
 **Option 1: Railway (Easiest)**
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/bytebot?referralCode=L9lKXQ)
 
@@ -119,6 +138,7 @@ Bytebot consists of four integrated components:
 - **Natural Language Tasks**: Just describe what you need done
 - **File Uploads**: Drop files onto tasks for Bytebot to process
 - **Live Desktop View**: Watch Bytebot work in real-time
+- **Native Desktop Overlay**: Launch an always-on Electron app on macOS and Windows for instant control of local agents
 - **Takeover Mode**: Take control when you need to help or configure something
 - **Password Manager Support**: Install 1Password, Bitwarden, etc. for automatic authentication
 - **Persistent Environment**: Install programs and they stay available for future tasks

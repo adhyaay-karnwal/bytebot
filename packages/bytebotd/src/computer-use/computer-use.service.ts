@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { exec, spawn } from 'child_process';
-import { promisify } from 'util';
+import { spawn, SpawnOptions } from 'child_process';
 import * as fs from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import { NutService } from '../nut/nut.service';
 import {
@@ -22,11 +22,151 @@ import {
   ReadFileAction,
 } from '@bytebot/shared';
 
+type LauncherAction =
+  | {
+      command: string;
+      args?: string[];
+      options?: SpawnOptions;
+    }
+  | {
+      run: () => Promise<void> | void;
+    };
+
+type LaunchMap = Partial<Record<Application, LauncherAction>>;
+
 @Injectable()
 export class ComputerUseService {
   private readonly logger = new Logger(ComputerUseService.name);
 
   constructor(private readonly nutService: NutService) {}
+
+  private getWorkspaceRoot(): string {
+    return path.join(os.homedir(), 'Desktop');
+  }
+
+  private resolveUserPath(userPath: string): string {
+    if (path.isAbsolute(userPath)) {
+      return path.resolve(userPath);
+    }
+
+    return path.resolve(this.getWorkspaceRoot(), userPath);
+  }
+
+  private async ensureParentDirectory(targetPath: string): Promise<void> {
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+  }
+
+  private async launchDetached(
+    command: string,
+    args: string[] = [],
+    options?: SpawnOptions,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      try {
+        const child = spawn(command, args, {
+          detached: true,
+          stdio: 'ignore',
+          ...(options ?? {}),
+        });
+
+        child.once('error', reject);
+        child.once('spawn', () => {
+          child.unref();
+          resolve();
+        });
+      } catch (error) {
+        reject(error as Error);
+      }
+    });
+  }
+
+  private buildLaunchers(platform: NodeJS.Platform): LaunchMap {
+    const workspace = this.getWorkspaceRoot();
+
+    if (platform === 'win32') {
+      return {
+        firefox: {
+          command: 'cmd',
+          args: ['/c', 'start', '', 'firefox'],
+          options: { windowsHide: true },
+        },
+        '1password': {
+          command: 'cmd',
+          args: ['/c', 'start', '', '1Password'],
+          options: { windowsHide: true },
+        },
+        thunderbird: {
+          command: 'cmd',
+          args: ['/c', 'start', '', 'thunderbird'],
+          options: { windowsHide: true },
+        },
+        vscode: {
+          command: 'cmd',
+          args: ['/c', 'start', '', 'code'],
+          options: { windowsHide: true },
+        },
+        terminal: {
+          command: 'cmd',
+          args: ['/c', 'start', '', 'powershell'],
+          options: { windowsHide: true },
+        },
+        directory: {
+          command: 'explorer',
+          args: [workspace],
+          options: { windowsHide: true },
+        },
+        desktop: {
+          run: () =>
+            this.launchDetached(
+              'powershell',
+              [
+                '-NoProfile',
+                '-Command',
+                '(New-Object -ComObject Shell.Application).ToggleDesktop()',
+              ],
+              { windowsHide: true },
+            ),
+        },
+      };
+    }
+
+    if (platform === 'darwin') {
+      return {
+        firefox: { command: 'open', args: ['-a', 'Firefox'] },
+        '1password': { command: 'open', args: ['-a', '1Password'] },
+        thunderbird: { command: 'open', args: ['-a', 'Thunderbird'] },
+        vscode: { command: 'open', args: ['-a', 'Visual Studio Code'] },
+        terminal: { command: 'open', args: ['-a', 'Terminal'] },
+        directory: { command: 'open', args: [workspace] },
+        desktop: {
+          run: () =>
+            this.launchDetached('osascript', [
+              '-e',
+              'tell application "System Events" to key code 103',
+            ]),
+        },
+      };
+    }
+
+    return {
+      firefox: { command: 'firefox' },
+      '1password': { command: '1password' },
+      thunderbird: { command: 'thunderbird' },
+      vscode: { command: 'code' },
+      terminal: {
+        command: 'bash',
+        args: ['-lc', 'xdg-terminal || gnome-terminal || konsole || xterm'],
+      },
+      directory: { command: 'xdg-open', args: [workspace] },
+      desktop: {
+        run: () =>
+          this.launchDetached('bash', [
+            '-lc',
+            'xdotool key Super+d || true',
+          ]),
+      },
+    };
+  }
 
   async action(params: ComputerAction): Promise<any> {
     this.logger.log(`Executing computer action: ${params.action}`);
@@ -262,145 +402,48 @@ export class ComputerUseService {
   }
 
   private async application(action: ApplicationAction): Promise<void> {
-    const execAsync = promisify(exec);
+    const platform = os.platform();
 
-    // Helper to spawn a command and forget about it
-    const spawnAndForget = (
-      command: string,
-      args: string[],
-      options: Record<string, any> = {},
-    ): void => {
-      const child = spawn(command, args, {
-        env: { ...process.env, DISPLAY: ':0.0' }, // ensure DISPLAY is set for GUI tools
-        stdio: 'ignore',
-        detached: true,
-        ...options,
-      });
-      child.unref(); // Allow the parent process to exit independently
-    };
-
-    if (action.application === 'desktop') {
-      spawnAndForget('sudo', ['-u', 'user', 'wmctrl', '-k', 'on']);
-      return;
-    }
-
-    const commandMap: Record<string, string> = {
-      firefox: 'firefox-esr',
-      '1password': '1password',
-      thunderbird: 'thunderbird',
-      vscode: 'code',
-      terminal: 'xfce4-terminal',
-      directory: 'thunar',
-    };
-
-    const processMap: Record<Application, string> = {
-      firefox: 'Navigator.firefox-esr',
-      '1password': '1password.1Password',
-      thunderbird: 'Mail.thunderbird',
-      vscode: 'code.Code',
-      terminal: 'xfce4-terminal.Xfce4-Terminal',
-      directory: 'Thunar',
-      desktop: 'xfdesktop.Xfdesktop',
-    };
-
-    // check if the application is already open using wmctrl -lx
-    let appOpen = false;
     try {
-      const { stdout } = await execAsync(
-        `sudo -u user wmctrl -lx | grep ${processMap[action.application]}`,
-        { timeout: 5000 }, // 5 second timeout
-      );
-      appOpen = stdout.trim().length > 0;
-    } catch (error: any) {
-      // grep returns exit code 1 when no match is found – treat as "not open"
-      // Also handle timeout errors
-      if (error.code !== 1 && !error.message?.includes('timeout')) {
-        throw error;
+      const launchers = this.buildLaunchers(platform);
+      const launcher = launchers[action.application];
+
+      if (!launcher) {
+        this.logger.warn(
+          `No launcher configured for ${action.application} on ${platform}`,
+        );
+        return;
       }
+
+      if ('run' in launcher) {
+        await launcher.run();
+        return;
+      }
+
+      await this.launchDetached(
+        launcher.command,
+        launcher.args ?? [],
+        launcher.options,
+      );
+      this.logger.log(`Application ${action.application} launched`);
+    } catch (error) {
+      this.logger.error(
+        `Failed to launch ${action.application}: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+      throw error;
     }
-
-    if (appOpen) {
-      this.logger.log(`Application ${action.application} is already open`);
-
-      // Fire and forget - activate window
-      spawnAndForget('sudo', [
-        '-u',
-        'user',
-        'wmctrl',
-        '-x',
-        '-a',
-        processMap[action.application],
-      ]);
-
-      // Fire and forget - maximize window
-      spawnAndForget('sudo', [
-        '-u',
-        'user',
-        'wmctrl',
-        '-x',
-        '-r',
-        processMap[action.application],
-        '-b',
-        'add,maximized_vert,maximized_horz',
-      ]);
-
-      return;
-    }
-
-    // application is not open, open it - fire and forget
-    spawnAndForget('sudo', [
-      '-u',
-      'user',
-      'nohup',
-      commandMap[action.application],
-    ]);
-
-    this.logger.log(`Application ${action.application} launched`);
-
-    // Just return immediately
-    return;
   }
 
   private async writeFile(
     action: WriteFileAction,
   ): Promise<{ success: boolean; message: string }> {
     try {
-      const execAsync = promisify(exec);
-
-      // Decode base64 data
       const buffer = Buffer.from(action.data, 'base64');
+      const targetPath = this.resolveUserPath(action.path);
 
-      // Resolve path - if relative, make it relative to user's home directory
-      let targetPath = action.path;
-      if (!path.isAbsolute(targetPath)) {
-        targetPath = path.join('/home/user/Desktop', targetPath);
-      }
-
-      // Ensure directory exists using sudo
-      const dir = path.dirname(targetPath);
-      try {
-        await execAsync(`sudo mkdir -p "${dir}"`);
-      } catch (error) {
-        // Directory might already exist, which is fine
-        this.logger.debug(`Directory creation: ${error.message}`);
-      }
-
-      // Write to a temporary file first
-      const tempFile = `/tmp/bytebot_temp_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-      await fs.writeFile(tempFile, buffer);
-
-      // Move the file to the target location using sudo
-      try {
-        await execAsync(`sudo cp "${tempFile}" "${targetPath}"`);
-        await execAsync(`sudo chown user:user "${targetPath}"`);
-        await execAsync(`sudo chmod 644 "${targetPath}"`);
-        // Clean up temp file
-        await fs.unlink(tempFile).catch(() => {});
-      } catch (error) {
-        // Clean up temp file on error
-        await fs.unlink(tempFile).catch(() => {});
-        throw error;
-      }
+      await this.ensureParentDirectory(targetPath);
+      await fs.writeFile(targetPath, buffer);
 
       this.logger.log(`File written successfully to: ${targetPath}`);
       return {
@@ -408,10 +451,13 @@ export class ComputerUseService {
         message: `File written successfully to: ${targetPath}`,
       };
     } catch (error) {
-      this.logger.error(`Error writing file: ${error.message}`, error.stack);
+      this.logger.error(
+        `Error writing file: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
       return {
         success: false,
-        message: `Error writing file: ${error.message}`,
+        message: `Error writing file: ${(error as Error).message}`,
       };
     }
   }
@@ -425,82 +471,52 @@ export class ComputerUseService {
     message?: string;
   }> {
     try {
-      const execAsync = promisify(exec);
+      const targetPath = this.resolveUserPath(action.path);
+      const buffer = await fs.readFile(targetPath);
+      const stats = await fs.stat(targetPath);
 
-      // Resolve path - if relative, make it relative to user's home directory
-      let targetPath = action.path;
-      if (!path.isAbsolute(targetPath)) {
-        targetPath = path.join('/home/user/Desktop', targetPath);
-      }
+      const base64Data = buffer.toString('base64');
+      const fileName = path.basename(targetPath);
 
-      // Copy file to temp location using sudo to read it
-      const tempFile = `/tmp/bytebot_read_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+      const ext = path.extname(targetPath).toLowerCase().slice(1);
+      const mimeTypes: Record<string, string> = {
+        pdf: 'application/pdf',
+        docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        doc: 'application/msword',
+        txt: 'text/plain',
+        html: 'text/html',
+        json: 'application/json',
+        xml: 'text/xml',
+        csv: 'text/csv',
+        rtf: 'application/rtf',
+        odt: 'application/vnd.oasis.opendocument.text',
+        epub: 'application/epub+zip',
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        webp: 'image/webp',
+        gif: 'image/gif',
+        svg: 'image/svg+xml',
+      };
 
-      try {
-        // Copy the file to a temporary location we can read
-        await execAsync(`sudo cp "${targetPath}" "${tempFile}"`);
-        await execAsync(`sudo chmod 644 "${tempFile}"`);
+      const mediaType = mimeTypes[ext] || 'application/octet-stream';
 
-        // Read file as buffer from temp location
-        const buffer = await fs.readFile(tempFile);
-
-        // Get file stats for size using sudo
-        const { stdout: statOutput } = await execAsync(
-          `sudo stat -c "%s" "${targetPath}"`,
-        );
-        const fileSize = parseInt(statOutput.trim(), 10);
-
-        // Clean up temp file
-        await fs.unlink(tempFile).catch(() => {});
-
-        // Convert to base64
-        const base64Data = buffer.toString('base64');
-
-        // Extract filename from path
-        const fileName = path.basename(targetPath);
-
-        // Determine media type based on file extension
-        const ext = path.extname(targetPath).toLowerCase().slice(1);
-        const mimeTypes: Record<string, string> = {
-          pdf: 'application/pdf',
-          docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          doc: 'application/msword',
-          txt: 'text/plain',
-          html: 'text/html',
-          json: 'application/json',
-          xml: 'text/xml',
-          csv: 'text/csv',
-          rtf: 'application/rtf',
-          odt: 'application/vnd.oasis.opendocument.text',
-          epub: 'application/epub+zip',
-          png: 'image/png',
-          jpg: 'image/jpeg',
-          jpeg: 'image/jpeg',
-          webp: 'image/webp',
-          gif: 'image/gif',
-          svg: 'image/svg+xml',
-        };
-
-        const mediaType = mimeTypes[ext] || 'application/octet-stream';
-
-        this.logger.log(`File read successfully from: ${targetPath}`);
-        return {
-          success: true,
-          data: base64Data,
-          name: fileName,
-          size: fileSize,
-          mediaType: mediaType,
-        };
-      } catch (error) {
-        // Clean up temp file on error
-        await fs.unlink(tempFile).catch(() => {});
-        throw error;
-      }
+      this.logger.log(`File read successfully from: ${targetPath}`);
+      return {
+        success: true,
+        data: base64Data,
+        name: fileName,
+        size: stats.size,
+        mediaType,
+      };
     } catch (error) {
-      this.logger.error(`Error reading file: ${error.message}`, error.stack);
+      this.logger.error(
+        `Error reading file: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
       return {
         success: false,
-        message: `Error reading file: ${error.message}`,
+        message: `Error reading file: ${(error as Error).message}`,
       };
     }
   }
